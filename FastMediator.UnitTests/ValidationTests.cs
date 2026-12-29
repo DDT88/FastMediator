@@ -65,7 +65,7 @@ namespace FastMediator.UnitTests
         // Helper classes for tests
         public class ValidatedRequest : IRequest<string>
         {
-            public string Name { get; set; }
+            public string Name { get; set; } = string.Empty;
             public int Age { get; set; }
         }
 

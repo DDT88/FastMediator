@@ -1,4 +1,4 @@
-﻿using FastMediator.Core;
+using FastMediator.Core;
 using FastMediator.Interfaces;
 
 namespace FastMediator.Core
@@ -15,15 +15,6 @@ namespace FastMediator.Core
             where TRequest : IRequest<TResponse>
         {
             return dispatcher.Send<TResponse>(request);
-        }
-
-        /// <summary>
-        /// Pubblica una notifica fortemente tipizzata
-        /// </summary>
-        public static void Publish<TNotification>(this Dispatcher dispatcher, TNotification notification)
-            where TNotification : INotification
-        {
-            dispatcher.Publish(notification);
         }
     }
 }

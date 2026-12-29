@@ -1,13 +1,10 @@
-﻿using BenchmarkDotNet.Loggers;
 using FastMediator.Interfaces;
 using Microsoft.Extensions.Logging;
 
-public class SomethingHappenedHandler : INotificationHandler<SomethingHappened>
+public class SomethingHappenedHandler(ILogger<SomethingHappenedHandler> logger) : INotificationHandler<SomethingHappened>
 {
-    private ILogger<SomethingHappenedHandler> _logger;
-
     public void Handle(SomethingHappened notification)
     {
-        _logger.LogInformation($"Evento gestito: {notification.Message}");
+        logger.LogInformation("Evento gestito: {Message}", notification.Message);
     }
 }

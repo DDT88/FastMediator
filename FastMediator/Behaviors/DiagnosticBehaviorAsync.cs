@@ -1,12 +1,12 @@
-﻿using FastMediator.Configuration;
-using FastMediator.Interfaces;
-using FastMediator.Logging;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FastMediator.Configuration;
+using FastMediator.Interfaces;
+using FastMediator.Logging;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace FastMediator.Behaviors
 {
@@ -20,43 +20,47 @@ namespace FastMediator.Behaviors
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<DiagnosticBehaviorAsync<TRequest, TResponse>> _logger;
-        private readonly FastMediatorOptions _options;
 
         /// <summary>
-        /// Inizializza una nuova istanza del behavior di diagnostica asincrono
+        /// Inizializza una nuova istanza del behavior di diagnostica
         /// </summary>
         public DiagnosticBehaviorAsync(IServiceProvider serviceProvider, FastMediatorOptions options)
         {
-            _options = options;
-            _logger = MediatorLoggerFactory.CreateLogger<DiagnosticBehaviorAsync<TRequest, TResponse>>(options);
             _serviceProvider = serviceProvider;
+            _logger = MediatorLoggerFactory.CreateLogger<DiagnosticBehaviorAsync<TRequest, TResponse>>(options);
         }
 
-        public int Order => 999; // Priorità molto bassa, eseguito per ultimo
+        /// <summary>Priorità molto bassa: eseguito per ultimo.</summary>
+        public int Order => 999;
 
-        public async Task<TResponse> HandleAsync(TRequest request, Func<TRequest, CancellationToken, Task<TResponse>> next, CancellationToken cancellationToken = default)
+        /// <inheritdoc />
+        public Task<TResponse> HandleAsync(TRequest request, Func<TRequest, CancellationToken, Task<TResponse>> next, CancellationToken cancellationToken = default)
         {
-            var behaviors = _serviceProvider.GetServices(typeof(IPipelineBehaviorAsync<TRequest, TResponse>))
-                .Cast<IPipelineBehaviorAsync<TRequest, TResponse>>()
-                .ToList();
+            if (_logger.IsEnabled(LogLevel.Debug))
+                LogPipeline();
 
-            _logger.LogDebug($"----- PIPELINE ASINCRONA PER {typeof(TRequest).Name} -----");
-            _logger.LogDebug($"Behaviors asincroni registrati: {behaviors.Count}");
+            return next(request, cancellationToken);
+        }
+
+        private void LogPipeline()
+        {
+            var behaviors = _serviceProvider.GetServices<IPipelineBehaviorAsync<TRequest, TResponse>>().ToList();
+
+            _logger.LogDebug("----- PIPELINE ASINCRONA PER {RequestType} -----", typeof(TRequest).Name);
+            _logger.LogDebug("Behaviors registrati: {BehaviorCount}", behaviors.Count);
 
             foreach (var behavior in behaviors)
             {
-                if (behavior == this) continue; // Salta questo behavior stesso
+                // Le istanze sono transient: il confronto va fatto sul tipo.
+                if (behavior.GetType() == GetType()) continue;
 
-                var orderInfo = behavior is IOrderedPipelineBehavior ordered
-                    ? $" (Ordine: {ordered.Order})"
-                    : "";
-
-                _logger.LogDebug($"- {behavior.GetType().Name}{orderInfo}");
+                if (behavior is IOrderedPipelineBehavior ordered)
+                    _logger.LogDebug("- {Behavior} (Ordine: {Order})", behavior.GetType().Name, ordered.Order);
+                else
+                    _logger.LogDebug("- {Behavior}", behavior.GetType().Name);
             }
 
-            _logger.LogDebug("----- FINE DIAGNOSTICA ASINCRONA -----");
-
-            return await next(request, cancellationToken);
+            _logger.LogDebug("----- FINE DIAGNOSTICA -----");
         }
     }
 }

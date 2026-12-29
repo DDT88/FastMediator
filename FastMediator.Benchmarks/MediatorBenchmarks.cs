@@ -15,9 +15,9 @@ namespace FastMediator.Benchmarks
     [RankColumn]
     public class MediatorBenchmarks
     {
-        private Dispatcher _startupMediator;
-        private Dispatcher _lazyMediator;
-        private Dispatcher _hybridMediator;
+        private Dispatcher _startupMediator = null!;
+        private Dispatcher _lazyMediator = null!;
+        private Dispatcher _hybridMediator = null!;
 
         [GlobalSetup]
         public void Setup()

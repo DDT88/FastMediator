@@ -1,8 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using FastMediator.Caching;
+using FastMediator.Dispatch;
 using FastMediator.Interfaces;
 
 namespace FastMediator.Core
@@ -10,8 +9,8 @@ namespace FastMediator.Core
     /// <summary>
     /// Punto di ingresso del mediator. Risolve handler e behaviors dallo scope corrente
     /// (ambient): è registrato come scoped, quindi in una richiesta web le dipendenze
-    /// scoped degli handler condividono lo scope della richiesta. I delegati compilati
-    /// sono condivisi tramite <see cref="DispatcherRegistry"/> (singleton).
+    /// scoped degli handler condividono lo scope della richiesta. Gli invoker
+    /// tipizzati sono condivisi tramite <see cref="DispatcherRegistry"/> (singleton).
     /// </summary>
     public sealed class Dispatcher
     {
@@ -34,100 +33,91 @@ namespace FastMediator.Core
         {
             if (request is null) throw new ArgumentNullException(nameof(request));
 
-            var handler = _registry.GetRequestHandler(request.GetType(), typeof(TResponse));
-            return (TResponse)handler(_provider, request);
+            return _registry.GetRequest<TResponse>(request.GetType()).Invoke(request, _provider);
         }
 
         /// <summary>
         /// Invia una richiesta asincrona e restituisce la risposta prodotta dal relativo handler.
         /// </summary>
-        public async Task<TResponse> SendAsync<TResponse>(IAsyncRequest<TResponse> request, CancellationToken cancellationToken = default)
+        public Task<TResponse> SendAsync<TResponse>(IAsyncRequest<TResponse> request, CancellationToken cancellationToken = default)
         {
             if (request is null) throw new ArgumentNullException(nameof(request));
 
-            var handler = _registry.GetAsyncRequestHandler(request.GetType(), typeof(TResponse));
-            return (TResponse)await handler(_provider, request, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return _registry.GetAsyncRequest<TResponse>(request.GetType()).InvokeAsync(request, _provider, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // Gli errori sincroni (handler mancante, handler non async) arrivano comunque tramite il task.
+                return PipelineResolver.Faulted<TResponse>(ex);
+            }
         }
 
         /// <summary>
         /// Pubblica una notifica a tutti gli handler registrati. La selezione degli handler
-        /// usa il tipo a runtime della notifica (supporto polimorfico).
+        /// usa il tipo a runtime della notifica, non quello dichiarato dalla variabile.
         /// </summary>
         public void Publish<TNotification>(TNotification notification) where TNotification : INotification
         {
             if (notification is null) throw new ArgumentNullException(nameof(notification));
 
-            var handlers = _registry.GetNotificationHandlers(notification.GetType());
-            if (handlers is null) return;
-
-            for (int i = 0; i < handlers.Count; i++)
-            {
-                handlers[i](_provider, notification);
-            }
+            _registry.GetNotification(notification.GetType()).Invoke(notification, _provider);
         }
 
         /// <summary>
         /// Pubblica una notifica asincrona a tutti gli handler registrati eseguendoli in parallelo.
         /// </summary>
-        public async Task PublishAsync<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
+        public Task PublishAsync<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
             where TNotification : IAsyncNotification
         {
             if (notification is null) throw new ArgumentNullException(nameof(notification));
 
-            var handlers = _registry.GetAsyncNotificationHandlers(notification.GetType());
-            if (handlers is null || handlers.Count == 0) return;
-
-            var tasks = new Task[handlers.Count];
-            for (int i = 0; i < handlers.Count; i++)
-            {
-                tasks[i] = handlers[i](_provider, notification, cancellationToken);
-            }
-
-            await Task.WhenAll(tasks).ConfigureAwait(false);
+            return _registry.GetAsyncNotification(notification.GetType()).InvokeParallel(notification, _provider, cancellationToken);
         }
 
         /// <summary>
         /// Pubblica una notifica asincrona eseguendo gli handler in modo sequenziale.
         /// </summary>
-        public async Task PublishAsyncSequential<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
+        public Task PublishAsyncSequential<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
             where TNotification : IAsyncNotification
         {
             if (notification is null) throw new ArgumentNullException(nameof(notification));
 
-            var handlers = _registry.GetAsyncNotificationHandlers(notification.GetType());
-            if (handlers is null) return;
-
-            for (int i = 0; i < handlers.Count; i++)
-            {
-                await handlers[i](_provider, notification, cancellationToken).ConfigureAwait(false);
-            }
+            return _registry.GetAsyncNotification(notification.GetType()).InvokeSequential(notification, _provider, cancellationToken);
         }
 
-        #region Statistiche cache (diagnostica)
+        #region Diagnostica
 
-        /// <summary>Statistiche (hit/miss) della cache degli handler delle richieste.</summary>
-        public (int Hits, int Misses) GetRequestHandlerCacheStats() => DelegateCache.Instance.RequestStats;
+        private const string StatsObsolete = "Gli hit non sono tracciati, per non rallentare il dispatch. Usare le proprietà *CacheSize.";
 
-        /// <summary>Statistiche (hit/miss) della cache degli handler delle notifiche.</summary>
-        public (int Hits, int Misses) GetNotificationHandlerCacheStats() => DelegateCache.Instance.NotificationStats;
+        /// <summary>Numero di tipi di richiesta già preparati per il dispatch.</summary>
+        public int RequestHandlerCacheSize => _registry.RequestCount;
 
-        /// <summary>Statistiche (hit/miss) della cache degli handler asincroni delle richieste.</summary>
-        public (int Hits, int Misses) GetAsyncRequestHandlerCacheStats() => DelegateCache.Instance.AsyncRequestStats;
+        /// <summary>Numero di tipi di notifica già preparati per il dispatch.</summary>
+        public int NotificationHandlerCacheSize => _registry.NotificationCount;
 
-        /// <summary>Statistiche (hit/miss) della cache degli handler asincroni delle notifiche.</summary>
-        public (int Hits, int Misses) GetAsyncNotificationHandlerCacheStats() => DelegateCache.Instance.AsyncNotificationStats;
+        /// <summary>Numero di tipi di richiesta asincrona già preparati per il dispatch.</summary>
+        public int AsyncRequestHandlerCacheSize => _registry.AsyncRequestCount;
 
-        /// <summary>Dimensione della cache degli handler delle richieste.</summary>
-        public int RequestHandlerCacheSize => DelegateCache.Instance.RequestHandlerCacheSize;
+        /// <summary>Numero di tipi di notifica asincrona già preparati per il dispatch.</summary>
+        public int AsyncNotificationHandlerCacheSize => _registry.AsyncNotificationCount;
 
-        /// <summary>Dimensione della cache degli handler delle notifiche.</summary>
-        public int NotificationHandlerCacheSize => DelegateCache.Instance.NotificationHandlerCacheSize;
+        /// <summary>Statistiche della cache delle richieste: gli hit non sono tracciati.</summary>
+        [Obsolete(StatsObsolete)]
+        public (int Hits, int Misses) GetRequestHandlerCacheStats() => (0, _registry.RequestCount);
 
-        /// <summary>Dimensione della cache degli handler asincroni delle richieste.</summary>
-        public int AsyncRequestHandlerCacheSize => DelegateCache.Instance.AsyncRequestHandlerCacheSize;
+        /// <summary>Statistiche della cache delle notifiche: gli hit non sono tracciati.</summary>
+        [Obsolete(StatsObsolete)]
+        public (int Hits, int Misses) GetNotificationHandlerCacheStats() => (0, _registry.NotificationCount);
 
-        /// <summary>Dimensione della cache degli handler asincroni delle notifiche.</summary>
-        public int AsyncNotificationHandlerCacheSize => DelegateCache.Instance.AsyncNotificationHandlerCacheSize;
+        /// <summary>Statistiche della cache delle richieste asincrone: gli hit non sono tracciati.</summary>
+        [Obsolete(StatsObsolete)]
+        public (int Hits, int Misses) GetAsyncRequestHandlerCacheStats() => (0, _registry.AsyncRequestCount);
+
+        /// <summary>Statistiche della cache delle notifiche asincrone: gli hit non sono tracciati.</summary>
+        [Obsolete(StatsObsolete)]
+        public (int Hits, int Misses) GetAsyncNotificationHandlerCacheStats() => (0, _registry.AsyncNotificationCount);
 
         #endregion
     }

@@ -85,13 +85,13 @@ namespace FastMediator.Benchmarks.Models
     // Modelli per benchmark con pipeline complessa
     public class ComplexProcessRequest : IRequest<ProcessResult>
     {
-        public string Data { get; set; }
+        public string Data { get; set; } = null!;
         public int Priority { get; set; }
     }
 
     public class ProcessResult
     {
-        public string ProcessedData { get; set; }
+        public string ProcessedData { get; set; } = null!;
         public bool Success { get; set; }
         public int ProcessingTime { get; set; }
     }

@@ -1,14 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
 	  
 	  <!-- Metadati del pacchetto NuGet -->
 	  <PackageId>FastMediator</PackageId>
-	  <Version>2.0.1</Version>
+	  <Version>3.0.0</Version>
 	  <Authors>Daniele Del Toso</Authors>
 	  <Description>Un'implementazione leggera e performante del pattern Mediator per .NET, ottimizzata per prestazioni e facilità d'uso.</Description>
 	  <PackageTags>mediator;cqrs;dotnet;performance</PackageTags>
@@ -18,6 +18,11 @@
 	  <PackageReadmeFile>README.md</PackageReadmeFile>
 	  <PackageIcon>icon.png</PackageIcon>
 	  <IsPackable>true</IsPackable>
+	  <!-- Simboli e SourceLink: permette il debug del sorgente a chi usa il pacchetto -->
+	  <PublishRepositoryUrl>true</PublishRepositoryUrl>
+	  <EmbedUntrackedSources>true</EmbedUntrackedSources>
+	  <IncludeSymbols>true</IncludeSymbols>
+	  <SymbolPackageFormat>snupkg</SymbolPackageFormat>
 	  <!-- Genera documentazione XML -->
 	  <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
@@ -25,9 +30,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.4" />
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="2.1.1" />
-    <PackageReference Include="Scrutor" Version="6.0.1" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />
+    <PackageReference Include="Scrutor" Version="7.0.0" />
+    <!-- Scrutor porta la 10.0.0, che dipende da un System.Text.Json vulnerabile (GHSA-jhxf-6qff-p2jg) -->
+    <PackageReference Include="Microsoft.Extensions.DependencyModel" Version="10.0.16" />
 	<None Include="..\README.md" Pack="true" PackagePath="\" />
 	<None Include="..\icon.png" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>

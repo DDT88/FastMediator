@@ -4,7 +4,7 @@
 
 [![NuGet](https://img.shields.io/nuget/v/FastMediator.svg)](https://www.nuget.org/packages/FastMediator)
 [![NuGet](https://img.shields.io/nuget/dt/FastMediator.svg?cacheSeconds=3600)](https://www.nuget.org/packages/FastMediator)
-[![License](https://img.shields.io/github/license/DDT88/FastMediator.svg)](https://github.com/DDT88/FastMediator/blob/main/LICENSE)
+[![License](https://img.shields.io/github/license/DDT88/FastMediator.svg)](https://github.com/DDT88/FastMediator/blob/master/LICENSE.txt)
 
 ---
 
@@ -15,7 +15,7 @@ FastMediator is a lightweight and high-performance implementation of the Mediato
 
 ## Features
 
-- 🚀 **High Performance**: Uses compiled expressions and delegate caching for optimal performance
+- 🚀 **High Performance**: Strongly typed dispatch with no per-call reflection, no boxing and a direct path when there is nothing to intercept
 - 🧩 **CQRS Support**: Clear separation between commands (requests that modify state) and queries (requests that return data)
 - 🔄 **Behavior Pipeline**: Ability to intercept requests with configurable behaviors such as validation, logging, and performance measurement
 - 📢 **Notification System**: Support for the publish/subscribe pattern with notifications to multiple handlers
@@ -259,7 +259,8 @@ public class MyCustomAsyncBehavior<TRequest, TResponse> : IPipelineBehaviorAsync
     }
 }
 
-// Registration in the container
+// Public behaviors in the scanned assemblies are registered automatically.
+// Register by hand only those outside the scan, BEFORE AddFastMediator (duplicates are then ignored):
 services.AddTransient(typeof(IPipelineBehavior<,>), typeof(MyCustomBehavior<,>));
 services.AddTransient(typeof(IPipelineBehaviorAsync<,>), typeof(MyCustomAsyncBehavior<,>));
 ```
@@ -305,21 +306,16 @@ options.UseHybridMode()
        .WithWarmup<AnotherRequest>();
 ```
 
-## DelegateCache and Performance
+## Performance Tuning
 
-FastMediator uses a delegate caching system to maximize performance:
+- When a request has no behaviors and no validators, the handler is called directly: the default options cost nothing extra.
+- By default handlers are transient, so each call allocates one handler. If your handlers are thread-safe and have no scoped dependencies, make them singletons to dispatch without that allocation:
 
 ```csharp
-// Get cache statistics
-var stats = mediator.GetRequestHandlerCacheStats();
-Console.WriteLine($"Cache hits: {stats.Hits}, misses: {stats.Misses}");
-
-// Cache size
-Console.WriteLine($"Cache request handlers: {mediator.RequestHandlerCacheSize}");
-Console.WriteLine($"Cache notification handlers: {mediator.NotificationHandlerCacheSize}");
-Console.WriteLine($"Cache async request handlers: {mediator.AsyncRequestHandlerCacheSize}");
-Console.WriteLine($"Cache async notification handlers: {mediator.AsyncNotificationHandlerCacheSize}");
+options.HandlerLifetime = ServiceLifetime.Singleton;
 ```
+
+Diagnostics: `mediator.RequestHandlerCacheSize` (and the `Notification`, `AsyncRequest` and `AsyncNotification` equivalents) return how many types are ready for dispatch.
 
 ## Synchronous/Asynchronous Interoperability
 
@@ -392,7 +388,7 @@ public class ErrorHandlingBehavior<TRequest, TResponse> : IPipelineBehavior<TReq
 ## Best Practices
 
 1. **Keep requests immutable**: Define properties as `readonly` or use C# records
-2. **Use appropriate return types**: Return `void` or `Task` for commands, specific data for queries
+2. **Use appropriate return types**: Every request returns a value: use the created id or a `bool`/result type for commands, specific data for queries
 3. **Separate requests and handlers**: Keep each handler in a separate file to improve code organization
 4. **Use behaviors for cross-cutting concerns**: Validation, logging, caching, etc.
 5. **Order behaviors correctly**: Use the `IOrderedPipelineBehavior` interface to control execution order
@@ -404,19 +400,19 @@ public class ErrorHandlingBehavior<TRequest, TResponse> : IPipelineBehavior<TReq
 
 ## Benchmarks vs MediatR
 
-Head-to-head comparison against **MediatR 12.4.1** (BenchmarkDotNet, .NET 8, `ShortRunJob`).
+Head-to-head comparison against **MediatR 12.4.1** (BenchmarkDotNet, .NET 10, `ShortRunJob`).
 Reproduce with:
 
 ```bash
-dotnet run -c Release --project FastMediator.Benchmarks -- --filter *MediatRComparison*
+dotnet run -c Release -f net10.0 --project FastMediator.Benchmarks -- --filter *MediatRComparison*
 ```
 
 | Scenario                     | FastMediator      | MediatR           | Result                              |
 |------------------------------|-------------------|-------------------|-------------------------------------|
-| Send (sync, no behavior)     | **47.7 ns / 96 B**  | 76.6 ns / 240 B  | ~1.6× faster, ~2.5× less memory     |
-| Send (async, no behavior)    | **72.8 ns / 168 B** | 76.6 ns / 240 B  | faster, ~1.4× less memory           |
-| Send (async, 1 behavior)     | **93.3 ns / 384 B** | 103.4 ns / 432 B | ~1.1× faster, less memory           |
-| Publish (notification)       | **40.4 ns / 88 B**  | 75.3 ns / 288 B  | ~1.9× faster, ~3.3× less memory     |
+| Send (sync, no behavior) | **15.0 ns / 24 B** | 38.7 ns / 128 B | ~2.6× faster, ~5.3× less memory |
+| Send (async, no behavior) | **14.5 ns / 24 B** | 38.7 ns / 128 B | ~2.7× faster, ~5.3× less memory |
+| Send (async, 1 behavior) | **32.8 ns / 144 B** | 74.0 ns / 368 B | ~2.3× faster, ~2.6× less memory |
+| Publish (notification) | **19.1 ns / 56 B** | 66.9 ns / 288 B | ~3.5× faster, ~5.1× less memory |
 
 > Numbers vary by hardware/runtime; run the benchmark on your machine for exact figures.
 > MediatR is async-only, so the sync `Send` row has no MediatR counterpart and is shown
@@ -439,7 +435,7 @@ FastMediator è un'implementazione leggera e ad alte prestazioni del pattern Med
 
 ## Caratteristiche
 
-- 🚀 **Alte Prestazioni**: Utilizza espressioni compilate e caching dei delegati per prestazioni ottimali
+- 🚀 **Alte Prestazioni**: Dispatch fortemente tipizzato senza reflection per chiamata, senza boxing e con percorso diretto quando non c'è nulla da intercettare
 - 🧩 **Supporto CQRS**: Chiara separazione tra comandi (richieste che modificano lo stato) e query (richieste che restituiscono dati)
 - 🔄 **Pipeline dei Comportamenti**: Possibilità di intercettare le richieste con comportamenti configurabili come validazione, logging e misurazione delle prestazioni
 - 📢 **Sistema di Notifica**: Supporto per il pattern publish/subscribe con notifiche a più gestori (handlers)
@@ -683,7 +679,8 @@ public class MyCustomAsyncBehavior<TRequest, TResponse> : IPipelineBehaviorAsync
     }
 }
 
-// Registrazione nel container
+// I comportamenti pubblici negli assembly scansionati sono registrati automaticamente.
+// Registra a mano solo quelli fuori dalla scansione, PRIMA di AddFastMediator (i duplicati vengono ignorati):
 services.AddTransient(typeof(IPipelineBehavior<,>), typeof(MyCustomBehavior<,>));
 services.AddTransient(typeof(IPipelineBehaviorAsync<,>), typeof(MyCustomAsyncBehavior<,>));
 ```
@@ -729,21 +726,16 @@ options.UseHybridMode()
        .WithWarmup<AnotherRequest>();
 ```
 
-## DelegateCache e Prestazioni
+## Ottimizzazione delle Prestazioni
 
-FastMediator utilizza un sistema di caching dei delegati per massimizzare le prestazioni:
+- Se una richiesta non ha comportamenti né validatori, il gestore viene chiamato direttamente: le opzioni predefinite non hanno costi aggiuntivi.
+- Per impostazione predefinita i gestori sono transient, quindi ogni chiamata ne alloca uno. Se sono thread-safe e non hanno dipendenze scoped, puoi renderli singleton ed evitare questa allocazione:
 
 ```csharp
-// Ottieni statistiche della cache
-var stats = mediator.GetRequestHandlerCacheStats();
-Console.WriteLine($"Hit della cache: {stats.Hits}, miss: {stats.Misses}");
-
-// Dimensione della cache
-Console.WriteLine($"Cache gestori richieste: {mediator.RequestHandlerCacheSize}");
-Console.WriteLine($"Cache gestori notifiche: {mediator.NotificationHandlerCacheSize}");
-Console.WriteLine($"Cache gestori richieste asincrone: {mediator.AsyncRequestHandlerCacheSize}");
-Console.WriteLine($"Cache gestori notifiche asincrone: {mediator.AsyncNotificationHandlerCacheSize}");
+options.HandlerLifetime = ServiceLifetime.Singleton;
 ```
+
+Diagnostica: `mediator.RequestHandlerCacheSize` (e gli equivalenti `Notification`, `AsyncRequest` e `AsyncNotification`) indica quanti tipi sono pronti per il dispatch.
 
 ## Interoperabilità Sincrona/Asincrona
 
@@ -816,7 +808,7 @@ public class ErrorHandlingBehavior<TRequest, TResponse> : IPipelineBehavior<TReq
 ## Best Practices
 
 1. **Mantieni le richieste immutabili**: Definisci le proprietà come `readonly` o usa i record in C#
-2. **Usa i tipi di ritorno appropriati**: Restituisci `void` o `Task` per i comandi, dati specifici per le query
+2. **Usa i tipi di ritorno appropriati**: Ogni richiesta restituisce un valore: usa l'id creato o un `bool`/tipo risultato per i comandi, dati specifici per le query
 3. **Separa le richieste e i gestori**: Tieni ogni gestore in un file separato per migliorare l'organizzazione del codice
 4. **Usa i comportamenti per aspetti trasversali**: Validazione, logging, caching, ecc.
 5. **Ordina i comportamenti correttamente**: Usa l'interfaccia `IOrderedPipelineBehavior` per controllare l'ordine di esecuzione
@@ -828,19 +820,19 @@ public class ErrorHandlingBehavior<TRequest, TResponse> : IPipelineBehavior<TReq
 
 ## Benchmark vs MediatR
 
-Confronto diretto con **MediatR 12.4.1** (BenchmarkDotNet, .NET 8, `ShortRunJob`).
+Confronto diretto con **MediatR 12.4.1** (BenchmarkDotNet, .NET 10, `ShortRunJob`).
 Riproduci con:
 
 ```bash
-dotnet run -c Release --project FastMediator.Benchmarks -- --filter *MediatRComparison*
+dotnet run -c Release -f net10.0 --project FastMediator.Benchmarks -- --filter *MediatRComparison*
 ```
 
 | Scenario                     | FastMediator      | MediatR           | Risultato                           |
 |------------------------------|-------------------|-------------------|-------------------------------------|
-| Send (sync, no behavior)     | **47.7 ns / 96 B**  | 76.6 ns / 240 B  | ~1.6× più veloce, ~2.5× meno mem    |
-| Send (async, no behavior)    | **72.8 ns / 168 B** | 76.6 ns / 240 B  | più veloce, ~1.4× meno mem          |
-| Send (async, 1 behavior)     | **93.3 ns / 384 B** | 103.4 ns / 432 B | ~1.1× più veloce, meno mem          |
-| Publish (notification)       | **40.4 ns / 88 B**  | 75.3 ns / 288 B  | ~1.9× più veloce, ~3.3× meno mem    |
+| Send (sync, no behavior) | **15.0 ns / 24 B** | 38.7 ns / 128 B | ~2.6× più veloce, ~5.3× meno memoria |
+| Send (async, no behavior) | **14.5 ns / 24 B** | 38.7 ns / 128 B | ~2.7× più veloce, ~5.3× meno memoria |
+| Send (async, 1 behavior) | **32.8 ns / 144 B** | 74.0 ns / 368 B | ~2.3× più veloce, ~2.6× meno memoria |
+| Publish (notification) | **19.1 ns / 56 B** | 66.9 ns / 288 B | ~3.5× più veloce, ~5.1× meno memoria |
 
 > I numeri variano in base all'hardware/runtime; esegui il benchmark sulla tua macchina per le cifre esatte.
 > MediatR è solo asincrono, quindi la riga del `Send` sincrono non ha una controparte in MediatR e viene mostrata

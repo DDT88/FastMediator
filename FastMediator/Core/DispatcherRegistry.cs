@@ -1,109 +1,130 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Reflection;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Linq;
 using FastMediator.Configuration;
-using FastMediator.DependencyInjection;
+using FastMediator.Dispatch;
+using FastMediator.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FastMediator.Core
 {
     /// <summary>
-    /// Contiene le mappe dei delegati handler precompilati. È condiviso (singleton) tra
-    /// tutte le istanze <see cref="Dispatcher"/> (registrate come scoped), così la
-    /// compilazione dei delegati avviene una sola volta mentre la risoluzione degli
-    /// handler usa lo scope corrente.
+    /// Contiene gli invoker tipizzati, creati una sola volta per container (singleton) e
+    /// condivisi tra tutte le istanze scoped di <see cref="Dispatcher"/>. La reflection serve
+    /// solo a creare un invoker: a regime il dispatch è una ricerca per tipo e una chiamata virtuale.
     /// </summary>
     public sealed class DispatcherRegistry
     {
-        // Mappe popolate all'avvio (sola lettura dopo la costruzione).
-        private readonly Dictionary<Type, Func<IServiceProvider, object, object>> _handlers;
-        private readonly Dictionary<Type, List<Action<IServiceProvider, object>>> _notificationHandlers;
-        private readonly Dictionary<Type, Func<IServiceProvider, object, CancellationToken, Task<object>>> _asyncHandlers;
-        private readonly Dictionary<Type, List<Func<IServiceProvider, object, CancellationToken, Task>>> _asyncNotificationHandlers;
+        private readonly ConcurrentDictionary<Type, object> _requests = new();
+        private readonly ConcurrentDictionary<Type, object> _asyncRequests = new();
+        private readonly ConcurrentDictionary<Type, NotificationInvoker> _notifications = new();
+        private readonly ConcurrentDictionary<Type, AsyncNotificationInvoker> _asyncNotifications = new();
 
-        // Cache per la modalità LazyLoading/Hybrid (thread-safe, condivisa tra scope).
-        private readonly ConcurrentDictionary<Type, Func<IServiceProvider, object, object>> _lazyHandlers = new();
-        private readonly ConcurrentDictionary<Type, Func<IServiceProvider, object, CancellationToken, Task<object>>> _lazyAsyncHandlers = new();
+        // Solo per le richieste che dichiarano più tipi di risposta: gli invoker successivi al primo.
+        private readonly ConcurrentDictionary<(Type Request, Type Response), object> _additionalRequests = new();
+        private readonly ConcurrentDictionary<(Type Request, Type Response), object> _additionalAsyncRequests = new();
 
         /// <summary>
         /// Opzioni di configurazione del mediator.
         /// </summary>
         public FastMediatorOptions Options { get; }
 
-        /// <summary>
-        /// Inizializza il registro con le mappe precompilate.
-        /// </summary>
-        public DispatcherRegistry(
-            Dictionary<Type, Func<IServiceProvider, object, object>> handlers,
-            Dictionary<Type, List<Action<IServiceProvider, object>>> notificationHandlers,
-            Dictionary<Type, Func<IServiceProvider, object, CancellationToken, Task<object>>> asyncHandlers,
-            Dictionary<Type, List<Func<IServiceProvider, object, CancellationToken, Task>>> asyncNotificationHandlers,
-            FastMediatorOptions options)
+        internal DispatcherRegistry(FastMediatorOptions options, IEnumerable<ServiceDescriptor> services)
         {
-            _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
-            _notificationHandlers = notificationHandlers ?? throw new ArgumentNullException(nameof(notificationHandlers));
-            _asyncHandlers = asyncHandlers ?? throw new ArgumentNullException(nameof(asyncHandlers));
-            _asyncNotificationHandlers = asyncNotificationHandlers ?? throw new ArgumentNullException(nameof(asyncNotificationHandlers));
-            Options = options ?? throw new ArgumentNullException(nameof(options));
+            Options = options;
+
+            switch (options.RegistrationMode)
+            {
+                case HandlerRegistrationMode.Startup:
+                    foreach (var service in services.ToArray())
+                        Prepare(service.ServiceType);
+                    break;
+
+                case HandlerRegistrationMode.Hybrid:
+                    foreach (var type in options.WarmupTypes)
+                        PrepareRequest(type);
+                    break;
+            }
         }
 
-        /// <summary>
-        /// Restituisce il delegato per l'handler della richiesta indicata, compilandolo
-        /// al primo utilizzo in modalità LazyLoading/Hybrid.
-        /// </summary>
-        public Func<IServiceProvider, object, object> GetRequestHandler(Type requestType, Type responseType)
+        internal int RequestCount => _requests.Count + _additionalRequests.Count;
+        internal int AsyncRequestCount => _asyncRequests.Count + _additionalAsyncRequests.Count;
+        internal int NotificationCount => _notifications.Count;
+        internal int AsyncNotificationCount => _asyncNotifications.Count;
+
+        internal RequestInvoker<TResponse> GetRequest<TResponse>(Type requestType)
         {
-            if (_handlers.TryGetValue(requestType, out var handler))
-                return handler;
+            if (_requests.TryGetValue(requestType, out var invoker) && invoker is RequestInvoker<TResponse> typed)
+                return typed;
 
-            if (Options.RegistrationMode == HandlerRegistrationMode.Startup)
-                throw new InvalidOperationException(
-                    $"Nessun handler registrato per la richiesta '{requestType.FullName}'.");
-
-            return _lazyHandlers.GetOrAdd(requestType, rt => BuildRequestHandler(rt, responseType));
+            return (RequestInvoker<TResponse>)AddRequest(requestType, typeof(TResponse));
         }
 
-        /// <summary>
-        /// Restituisce il delegato per l'handler asincrono della richiesta indicata.
-        /// </summary>
-        public Func<IServiceProvider, object, CancellationToken, Task<object>> GetAsyncRequestHandler(Type requestType, Type responseType)
+        internal AsyncRequestInvoker<TResponse> GetAsyncRequest<TResponse>(Type requestType)
         {
-            if (_asyncHandlers.TryGetValue(requestType, out var handler))
-                return handler;
+            if (_asyncRequests.TryGetValue(requestType, out var invoker) && invoker is AsyncRequestInvoker<TResponse> typed)
+                return typed;
 
-            if (Options.RegistrationMode == HandlerRegistrationMode.Startup)
-                throw new InvalidOperationException(
-                    $"Nessun handler asincrono registrato per la richiesta '{requestType.FullName}'.");
-
-            return _lazyAsyncHandlers.GetOrAdd(requestType, rt => BuildAsyncRequestHandler(rt, responseType));
+            return (AsyncRequestInvoker<TResponse>)AddAsyncRequest(requestType, typeof(TResponse));
         }
 
-        /// <summary>
-        /// Restituisce gli handler della notifica indicata, oppure null se non registrati.
-        /// </summary>
-        public List<Action<IServiceProvider, object>>? GetNotificationHandlers(Type notificationType)
-            => _notificationHandlers.TryGetValue(notificationType, out var list) ? list : null;
+        internal NotificationInvoker GetNotification(Type notificationType)
+            => _notifications.TryGetValue(notificationType, out var invoker)
+                ? invoker
+                : _notifications.GetOrAdd(notificationType, static type => (NotificationInvoker)Create(typeof(NotificationInvoker<>), type));
 
-        /// <summary>
-        /// Restituisce gli handler asincroni della notifica indicata, oppure null se non registrati.
-        /// </summary>
-        public List<Func<IServiceProvider, object, CancellationToken, Task>>? GetAsyncNotificationHandlers(Type notificationType)
-            => _asyncNotificationHandlers.TryGetValue(notificationType, out var list) ? list : null;
+        internal AsyncNotificationInvoker GetAsyncNotification(Type notificationType)
+            => _asyncNotifications.TryGetValue(notificationType, out var invoker)
+                ? invoker
+                : _asyncNotifications.GetOrAdd(notificationType, static type => (AsyncNotificationInvoker)Create(typeof(AsyncNotificationInvoker<>), type));
 
-        private static Func<IServiceProvider, object, object> BuildRequestHandler(Type requestType, Type responseType)
+        private object AddRequest(Type requestType, Type responseType)
+            => Add(_requests, _additionalRequests, typeof(RequestInvoker<,>), typeof(RequestInvoker<>), requestType, responseType);
+
+        private object AddAsyncRequest(Type requestType, Type responseType)
+            => Add(_asyncRequests, _additionalAsyncRequests, typeof(AsyncRequestInvoker<,>), typeof(AsyncRequestInvoker<>), requestType, responseType);
+
+        private static object Add(
+            ConcurrentDictionary<Type, object> primary,
+            ConcurrentDictionary<(Type, Type), object> additional,
+            Type openInvoker, Type openBase, Type requestType, Type responseType)
         {
-            var factoryType = typeof(RequestHandlerFactory<,>).MakeGenericType(requestType, responseType);
-            var createMethod = factoryType.GetMethod("CreateHandler", BindingFlags.Public | BindingFlags.Static)!;
-            return (Func<IServiceProvider, object, object>)createMethod.Invoke(null, null)!;
+            var first = primary.GetOrAdd(requestType, type => Create(openInvoker, type, responseType));
+            if (openBase.MakeGenericType(responseType).IsInstanceOfType(first))
+                return first;
+
+            return additional.GetOrAdd((requestType, responseType), key => Create(openInvoker, key.Item1, key.Item2));
         }
 
-        private static Func<IServiceProvider, object, CancellationToken, Task<object>> BuildAsyncRequestHandler(Type requestType, Type responseType)
+        // Prepara l'invoker corrispondente al tipo di servizio, se è un handler chiuso.
+        private void Prepare(Type serviceType)
         {
-            var factoryType = typeof(AsyncRequestHandlerFactory<,>).MakeGenericType(requestType, responseType);
-            var createMethod = factoryType.GetMethod("CreateHandler", BindingFlags.Public | BindingFlags.Static)!;
-            return (Func<IServiceProvider, object, CancellationToken, Task<object>>)createMethod.Invoke(null, null)!;
+            if (!serviceType.IsGenericType || serviceType.ContainsGenericParameters)
+                return;
+
+            var definition = serviceType.GetGenericTypeDefinition();
+            var arguments = serviceType.GenericTypeArguments;
+
+            if (definition == typeof(IRequestHandler<,>)) AddRequest(arguments[0], arguments[1]);
+            else if (definition == typeof(IAsyncRequestHandler<,>)) AddAsyncRequest(arguments[0], arguments[1]);
+            else if (definition == typeof(INotificationHandler<>)) GetNotification(arguments[0]);
+            else if (definition == typeof(IAsyncNotificationHandler<>)) GetAsyncNotification(arguments[0]);
         }
+
+        private void PrepareRequest(Type requestType)
+        {
+            foreach (var contract in requestType.GetInterfaces())
+            {
+                if (!contract.IsGenericType) continue;
+
+                var definition = contract.GetGenericTypeDefinition();
+                if (definition == typeof(IRequest<>)) AddRequest(requestType, contract.GenericTypeArguments[0]);
+                else if (definition == typeof(IAsyncRequest<>)) AddAsyncRequest(requestType, contract.GenericTypeArguments[0]);
+            }
+        }
+
+        private static object Create(Type openInvoker, params Type[] typeArguments)
+            => Activator.CreateInstance(openInvoker.MakeGenericType(typeArguments))!;
     }
 }

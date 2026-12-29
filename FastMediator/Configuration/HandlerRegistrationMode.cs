@@ -1,11 +1,8 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
 namespace FastMediator.Configuration
 {
+    /// <summary>
+    /// Quando preparare il dispatch dei singoli handler
+    /// </summary>
     public enum HandlerRegistrationMode
     {
         /// <summary>

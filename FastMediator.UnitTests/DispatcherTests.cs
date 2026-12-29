@@ -117,13 +117,13 @@ namespace FastMediator.UnitTests
         {
             public static bool HandlerOneCalled { get;  set; }
             public static bool HandlerTwoCalled { get;  set; }
-            public static string Message { get;  set; }
+            public static string Message { get;  set; } = string.Empty;
 
             public static void Reset()
             {
                 HandlerOneCalled = false;
                 HandlerTwoCalled = false;
-                Message = null;
+                Message = string.Empty;
             }
         }
 

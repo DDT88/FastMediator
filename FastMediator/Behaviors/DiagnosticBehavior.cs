@@ -1,13 +1,10 @@
-﻿using FastMediator.Configuration;
+using System;
+using System.Linq;
+using FastMediator.Configuration;
 using FastMediator.Interfaces;
 using FastMediator.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace FastMediator.Behaviors
 {
@@ -21,45 +18,47 @@ namespace FastMediator.Behaviors
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<DiagnosticBehavior<TRequest, TResponse>> _logger;
-        private readonly FastMediatorOptions _options;
-
 
         /// <summary>
         /// Inizializza una nuova istanza del behavior di diagnostica
         /// </summary>
-        public DiagnosticBehavior(IServiceProvider serviceProvider , FastMediatorOptions options)
+        public DiagnosticBehavior(IServiceProvider serviceProvider, FastMediatorOptions options)
         {
-            _options = options;
-            _logger = MediatorLoggerFactory.CreateLogger<DiagnosticBehavior<TRequest, TResponse>>(options);
             _serviceProvider = serviceProvider;
+            _logger = MediatorLoggerFactory.CreateLogger<DiagnosticBehavior<TRequest, TResponse>>(options);
         }
-   
 
-        public int Order => 999; // Priorità molto bassa, eseguito per ultimo
+        /// <summary>Priorità molto bassa: eseguito per ultimo.</summary>
+        public int Order => 999;
 
+        /// <inheritdoc />
         public TResponse Handle(TRequest request, Func<TRequest, TResponse> next)
         {
-            var behaviors = _serviceProvider.GetServices(typeof(IPipelineBehavior<TRequest, TResponse>))
-                .Cast<IPipelineBehavior<TRequest, TResponse>>()
-                .ToList();
+            if (_logger.IsEnabled(LogLevel.Debug))
+                LogPipeline();
 
-            _logger.LogDebug($"----- PIPELINE PER {typeof(TRequest).Name} -----");
-            _logger.LogDebug($"Behaviors registrati: {behaviors.Count}");
+            return next(request);
+        }
+
+        private void LogPipeline()
+        {
+            var behaviors = _serviceProvider.GetServices<IPipelineBehavior<TRequest, TResponse>>().ToList();
+
+            _logger.LogDebug("----- PIPELINE PER {RequestType} -----", typeof(TRequest).Name);
+            _logger.LogDebug("Behaviors registrati: {BehaviorCount}", behaviors.Count);
 
             foreach (var behavior in behaviors)
             {
-                if (behavior == this) continue; // Salta questo behavior stesso
+                // Le istanze sono transient: il confronto va fatto sul tipo.
+                if (behavior.GetType() == GetType()) continue;
 
-                var orderInfo = behavior is IOrderedPipelineBehavior ordered
-                    ? $" (Ordine: {ordered.Order})"
-                    : "";
-
-                _logger.LogDebug($"- {behavior.GetType().Name}{orderInfo}");
+                if (behavior is IOrderedPipelineBehavior ordered)
+                    _logger.LogDebug("- {Behavior} (Ordine: {Order})", behavior.GetType().Name, ordered.Order);
+                else
+                    _logger.LogDebug("- {Behavior}", behavior.GetType().Name);
             }
 
             _logger.LogDebug("----- FINE DIAGNOSTICA -----");
-
-            return next(request);
         }
     }
 }

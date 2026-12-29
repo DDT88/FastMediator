@@ -1,4 +1,4 @@
-﻿using FastMediator.Core;
+using FastMediator.Core;
 using FastMediator.Interfaces;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,15 +17,6 @@ namespace FastMediator.Core
             where TRequest : IAsyncRequest<TResponse>
         {
             return dispatcher.SendAsync<TResponse>(request, cancellationToken);
-        }
-
-        /// <summary>
-        /// Pubblica una notifica asincrona fortemente tipizzata
-        /// </summary>
-        public static Task PublishAsync<TNotification>(this Dispatcher dispatcher, TNotification notification, CancellationToken cancellationToken = default)
-            where TNotification : IAsyncNotification
-        {
-            return dispatcher.PublishAsync(notification, cancellationToken);
         }
 
         /// <summary>

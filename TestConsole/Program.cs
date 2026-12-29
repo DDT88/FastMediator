@@ -1,15 +1,9 @@
-﻿using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Loggers;
-using BenchmarkDotNet.Running;
 using FastMediator.Configuration;
 using FastMediator.Core;
 using FastMediator.DependencyInjection;
-using FastMediator.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Console;
 using System.Diagnostics;
-using TestConsole;
 
 public class Program
 {
@@ -60,8 +54,7 @@ public class Program
                 mediator.Send(new PingRequest($"Test {i}"));
             }
 
-            var stats = mediator.GetRequestHandlerCacheStats();
-          //  Console.WriteLine($"Dopo 10 richieste - Cache hits: {stats.Hits}, misses: {stats.Misses}");
+            Console.WriteLine($"Tipi di richiesta preparati: {mediator.RequestHandlerCacheSize}");
         }
         catch (Exception ex)
         {

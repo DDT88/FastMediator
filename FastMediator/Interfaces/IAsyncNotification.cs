@@ -1,5 +1,3 @@
-﻿using System;
-
 namespace FastMediator.Interfaces
 {
     /// <summary>

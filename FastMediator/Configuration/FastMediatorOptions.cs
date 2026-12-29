@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace FastMediator.Configuration
@@ -39,6 +40,13 @@ namespace FastMediator.Configuration
         /// Modalità di registrazione degli handler
         /// </summary>
         public HandlerRegistrationMode RegistrationMode { get; set; } = HandlerRegistrationMode.Startup;
+
+        /// <summary>
+        /// Ciclo di vita degli handler trovati dalla scansione (default <see cref="ServiceLifetime.Transient"/>).
+        /// Con <see cref="ServiceLifetime.Singleton"/> non viene allocato un handler per ogni chiamata,
+        /// ma gli handler devono essere thread-safe e non dipendere da servizi scoped.
+        /// </summary>
+        public ServiceLifetime HandlerLifetime { get; set; } = ServiceLifetime.Transient;
 
         /// <summary>
         /// Lista dei tipi di request per cui fare il warmup all'avvio (solo per modalità ibrida)

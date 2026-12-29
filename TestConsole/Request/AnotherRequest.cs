@@ -9,6 +9,6 @@ namespace TestConsole.Request
 {
     public record AnotherRequest : IRequest<bool>
     {
-        public string Name { get; set; }
+        public string Name { get; set; } = string.Empty;
     }
 }

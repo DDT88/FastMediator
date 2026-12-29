@@ -1,8 +1,8 @@
-﻿using FastMediator.Configuration;
+using System;
+using FastMediator.Configuration;
 using FastMediator.Interfaces;
 using FastMediator.Logging;
 using FastMediator.Validation;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace FastMediator.Behaviors
@@ -17,7 +17,6 @@ namespace FastMediator.Behaviors
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<ValidationBehavior<TRequest, TResponse>> _logger;
-        private readonly FastMediatorOptions _options;
 
         /// <summary>
         /// Inizializza una nuova istanza del behavior di validazione
@@ -25,52 +24,19 @@ namespace FastMediator.Behaviors
         public ValidationBehavior(IServiceProvider serviceProvider, FastMediatorOptions options)
         {
             _serviceProvider = serviceProvider;
-            _options = options;
             _logger = MediatorLoggerFactory.CreateLogger<ValidationBehavior<TRequest, TResponse>>(options);
         }
 
-        /// <summary>
-        /// Ordine di esecuzione del behavior (più basso = priorità maggiore)
-        /// </summary>
-        public int Order => -10; // Esegui prima degli altri behavior
+        /// <summary>Eseguito prima degli altri behavior.</summary>
+        public int Order => -10;
 
-        /// <summary>
-        /// Gestisce la richiesta eseguendo la validazione
-        /// </summary>
+        /// <inheritdoc />
         public TResponse Handle(TRequest request, Func<TRequest, TResponse> next)
         {
-            // Ottieni tutti i validatori per questo tipo di richiesta
-            var validators = _serviceProvider.GetServices<IValidator<TRequest>>().ToList();
+            var errors = RequestValidation.Validate(_serviceProvider, request, _logger);
+            if (errors is not null)
+                throw new ValidationException(errors);
 
-            if (validators.Any())
-            {
-                _logger.LogDebug("Trovati {ValidatorCount} validatori per la richiesta {RequestType}",
-                    validators.Count, typeof(TRequest).Name);
-
-                // Esegui tutti i validatori e raccogli gli errori
-                var validationResults = new List<ValidationResult>();
-                foreach (var validator in validators)
-                {
-                    var result = validator.Validate(request);
-                    validationResults.Add(result);
-                }
-
-                // Verifica se ci sono errori di validazione
-                var errors = validationResults
-                    .SelectMany(r => r.Errors)
-                    .Where(e => e != null)
-                    .ToList();
-
-                if (errors.Any())
-                {
-                    _logger.LogWarning("Validazione fallita per la richiesta {RequestType}. Errori: {ErrorCount}",
-                        typeof(TRequest).Name, errors.Count);
-
-                    throw new ValidationException(errors);
-                }
-            }
-
-            // La validazione è passata, procedi con la pipeline
             return next(request);
         }
     }

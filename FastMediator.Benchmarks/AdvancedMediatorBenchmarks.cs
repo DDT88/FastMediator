@@ -18,11 +18,11 @@ namespace FastMediator.Benchmarks
     [RankColumn]
     public class AdvancedMediatorBenchmarks
     {
-        private Dispatcher _noBehaviorsMediator;
-        private Dispatcher _lightweightBehaviorsMediator;
-        private Dispatcher _standardBehaviorsMediator;
-        private Dispatcher _heavyBehaviorsMediator;
-        private Dispatcher _fullPipelineMediator;
+        private Dispatcher _noBehaviorsMediator = null!;
+        private Dispatcher _lightweightBehaviorsMediator = null!;
+        private Dispatcher _standardBehaviorsMediator = null!;
+        private Dispatcher _heavyBehaviorsMediator = null!;
+        private Dispatcher _fullPipelineMediator = null!;
 
         [GlobalSetup]
         public void Setup()

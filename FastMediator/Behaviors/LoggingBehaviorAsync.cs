@@ -1,12 +1,11 @@
-﻿using FastMediator.Configuration;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Diagnostics;
+using FastMediator.Configuration;
 using FastMediator.Interfaces;
 using FastMediator.Logging;
 using Microsoft.Extensions.Logging;
-using System;
-using System.Text;
-using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace FastMediator.Behaviors
 {
@@ -18,134 +17,44 @@ namespace FastMediator.Behaviors
     public class LoggingBehaviorAsync<TRequest, TResponse> : IPipelineBehaviorAsync<TRequest, TResponse>, IOrderedPipelineBehavior
         where TRequest : IAsyncRequest<TResponse>
     {
-        private readonly JsonSerializerOptions _jsonOptions;
         private readonly ILogger _logger;
-        private readonly FastMediatorOptions _options;
 
         /// <summary>
-        /// Inizializza una nuova istanza del behavior di logging asincrono
+        /// Inizializza una nuova istanza del behavior di logging
         /// </summary>
         public LoggingBehaviorAsync(FastMediatorOptions options)
         {
-            _jsonOptions = new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                MaxDepth = 10,
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            };
-            _options = options;
-
             _logger = MediatorLoggerFactory.CreateLogger<LoggingBehaviorAsync<TRequest, TResponse>>(options);
         }
 
-        public int Order => 10; // Priorità media-alta, eseguito abbastanza presto ma dopo la validazione
+        /// <summary>Priorità media-alta: eseguito presto, ma dopo la validazione.</summary>
+        public int Order => 10;
 
+        /// <inheritdoc />
         public async Task<TResponse> HandleAsync(TRequest request, Func<TRequest, CancellationToken, Task<TResponse>> next, CancellationToken cancellationToken = default)
         {
+            // Disabilitato anche per gli errori: nessun costo di serializzazione.
+            if (!_logger.IsEnabled(LogLevel.Error))
+                return await next(request, cancellationToken).ConfigureAwait(false);
+
             var requestType = typeof(TRequest).Name;
-            var requestId = Guid.NewGuid().ToString("N"); // ID univoco per tracciare la richiesta
+            var requestId = Guid.NewGuid().ToString("N");
+            RequestLog.Request(_logger, requestId, requestType, request);
 
-            // Log della richiesta
-            _logger.LogInformation($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [LoggingBehaviorAsync] [Request {requestId}] {requestType}");
-            _logger.LogInformation($"Request Details:");
-
-            try
-            {
-                // Serializza la richiesta in JSON per visualizzare tutti i campi
-                var requestJson = JsonSerializer.Serialize(request, _jsonOptions);
-                _logger.LogInformation(requestJson);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError($"[ERROR] Impossibile serializzare la richiesta: {ex.Message}");
-                // Fallback: stampa le proprietà manualmente
-                PrintObjectProperties(request);
-            }
-
-            // Esegui l'handler e misura il tempo
-            var startTime = DateTime.Now;
+            var start = Stopwatch.GetTimestamp();
             TResponse response;
-
             try
             {
-                response = await next(request, cancellationToken);
-
-                // Log della risposta
-                var endTime = DateTime.Now;
-                var duration = (endTime - startTime).TotalMilliseconds;
-
-                _logger.LogInformation($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [LoggingBehaviorAsync] [Response {requestId}] {requestType} - Completata in {duration:F2}ms");
-
-                // Se la risposta non è void o unit, logga anche i dettagli della risposta
-                if (typeof(TResponse) != typeof(System.Threading.Tasks.Task) &&
-                    !IsUnitType(typeof(TResponse)))
-                {
-                    _logger.LogInformation("Response Details:");
-                    try
-                    {
-                        var responseJson = JsonSerializer.Serialize(response, _jsonOptions);
-                        _logger.LogInformation(responseJson);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError($"[ERROR] Impossibile serializzare la risposta: {ex.Message}");
-                        PrintObjectProperties(response);
-                    }
-                }
+                response = await next(request, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                // Log dell'eccezione
-                var endTime = DateTime.Now;
-                var duration = (endTime - startTime).TotalMilliseconds;
-
-                _logger.LogError($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [LoggingBehaviorAsync] [Exception {requestId}] {requestType} - Fallita dopo {duration:F2}ms");
-                _logger.LogError($"Exception: {ex.GetType().Name}: {ex.Message}");
-                _logger.LogError($"StackTrace: {ex.StackTrace}");
-
-                // Rilancia l'eccezione
+                RequestLog.Failure(_logger, requestId, requestType, Stopwatch.GetElapsedTime(start), ex);
                 throw;
             }
 
+            RequestLog.Response(_logger, requestId, requestType, Stopwatch.GetElapsedTime(start), response);
             return response;
-        }
-
-        private bool IsUnitType(Type type)
-        {
-            // Verifica se il tipo è uno dei tipi "unit" comuni
-            return type == typeof(void) ||
-                   type == typeof(Task) ||
-                   type == typeof(ValueTuple) ||
-                   type.Name == "Unit"; // Per unit types personalizzati
-        }
-
-        private void PrintObjectProperties(object obj)
-        {
-            if (obj == null)
-            {
-                _logger.LogInformation("null");
-                return;
-            }
-
-            var properties = obj.GetType().GetProperties();
-            var builder = new StringBuilder();
-
-            builder.AppendLine("{");
-            foreach (var prop in properties)
-            {
-                try
-                {
-                    var value = prop.GetValue(obj);
-                    builder.AppendLine($"  \"{prop.Name}\": \"{value}\"");
-                }
-                catch
-                {
-                    builder.AppendLine($"  \"{prop.Name}\": \"[Errore durante l'accesso al valore]\"");
-                }
-            }
-            builder.AppendLine("}");
-
-            _logger.LogInformation(builder.ToString());
         }
     }
 }
