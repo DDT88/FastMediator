@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - 'v*' # Attivato quando viene creato un tag che inizia con 'v'
+  workflow_dispatch: # Avvio manuale, per riprovare una pubblicazione fallita
+
+permissions:
+  contents: read
+  id-token: write # Trusted Publishing: nuget.org rilascia una chiave temporanea
 
 jobs:
   build:
@@ -32,5 +37,11 @@ jobs:
     - name: Package
       run: dotnet pack ./FastMediator/FastMediator.csproj -c Release --no-build -o ./artifacts
     
+    - name: Login to NuGet
+      id: login
+      uses: NuGet/login@v1
+      with:
+        user: DanieleDelToso
+    
     - name: Push to NuGet
-      run: dotnet nuget push ./artifacts/FastMediator.*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+      run: dotnet nuget push ./artifacts/FastMediator.*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
